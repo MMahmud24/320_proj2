@@ -301,7 +301,7 @@ int main(int argc,char **argv) {
 			}
 		}
 		if(mispredict){
-			printf("Control hazard... squashing ID, and EX1 and resetting PC\n");
+			printf("Control hazard... squashing IF, and ID and resetting PC\n");
 		}
 		Stage nextWb = memStage;
 		Stage nextMem = ex2Stage;
