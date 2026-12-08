@@ -24,7 +24,3 @@ EX1 decides whether the branch is really taken, updates the predictor, and squas
 The penalty for a wrong prediction is 2 cycles, which used to be 3 for every taken branch in project 2
 Also, a correct prediction costs nothing.
 
-Results (cycles, project 2 -> project 3)
-     c2f_0         27 ->  16
-     gcd_33_48    139 ->  77
-     factor_444   637 -> 274
