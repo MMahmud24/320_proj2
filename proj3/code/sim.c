@@ -37,6 +37,7 @@ typedef struct {
 	int32_t result;
 	int target;
 	int taken;
+	unsigned int predictedPc;
 } Stage;
 
 const char *opName(int op){
@@ -75,6 +76,7 @@ Stage makeStage(unsigned int pc, uint32_t word, int valid){
 	s.result = 0;
 	s.target = 0;
 	s.taken = 0;
+	s.predictedPc = pc + 4;
 	return s;
 }
 
@@ -99,6 +101,27 @@ int getDest(const Stage *s){
 		return s->b1;
 	}
 	return -1;
+}
+
+const char *forward(int reg, int32_t *value, const Stage *ex2, const Stage *mem, const Stage *wb){
+	if(reg == -1){
+		return NULL;
+	}
+	if(getDest(ex2) == reg){
+		int op = ex2->op;
+		if(op == MUL || op == MULI || op == DIV || op == DIVI || op == LD){
+			return "ex2";
+		}
+		*value = ex2->result;
+	}else if(getDest(mem) == reg){
+		if(mem->op == LD){
+			return "mem";
+		}
+		*value = mem->result;
+	}else if(getDest(wb) == reg){
+		*value = wb->result;
+	}
+	return NULL;
 }
 
 unsigned int pcOf(const Stage *s){
@@ -139,6 +162,14 @@ int main(int argc,char **argv) {
 		opCounts[i] = 0;
 	}
 	int totalInstructions = 0;
+	int targetKnown[MEM_WORDS];
+	unsigned int targetPc[MEM_WORDS];
+	int counter[MEM_WORDS];
+	for(int i = 0; i < MEM_WORDS; i++){
+		targetKnown[i] = 0;
+		targetPc[i] = 0;
+		counter[i] = 2;
+	}
 	unsigned int pc = 0;
 	Stage drStage  = emptyStage();
 	Stage ex1Stage = emptyStage();
@@ -176,24 +207,37 @@ int main(int argc,char **argv) {
 				memory[((uint32_t)memStage.result / 4) % MEM_WORDS] = (uint32_t)memStage.a;
 			}
 		}
-		int branchTaken = 0;
-		if(ex2Stage.present && ex2Stage.valid){
-			int op = ex2Stage.op;
-			if(op == B){
-				ex2Stage.taken = 1;
-			}
-			if(op == CBZ && ex2Stage.a == 0){
-				ex2Stage.taken = 1;
-			}
-			if(op == CBNZ && ex2Stage.a != 0){
-				ex2Stage.taken = 1;
-			}
-			if(op == CBNEG && ex2Stage.a < 0){
-				ex2Stage.taken = 1;
-			}
-			branchTaken = ex2Stage.taken;
-		}
+		int stall = 0;
 		if(ex1Stage.present && ex1Stage.valid){
+			int regA = -1;
+			int regB = -1;
+			int op = ex1Stage.op;
+			if(op == ADD || op == SUB || op == MUL || op == DIV){
+				regA = ex1Stage.b2;
+				regB = ex1Stage.b3;
+			}else if(op == ADDI || op == SUBI || op == MULI || op == DIVI){
+				regA = ex1Stage.b2;
+			}else if(op == LD){
+				regB = ex1Stage.b2;
+			}else if(op == ST){
+				regA = ex1Stage.b1;
+				regB = ex1Stage.b2;
+			}else if(op == CBZ || op == CBNZ || op == CBNEG){
+				regA = ex1Stage.b1;
+			}
+			const char *waitA = forward(regA, &ex1Stage.a, &ex2Stage, &memStage, &wbStage);
+			const char *waitB = forward(regB, &ex1Stage.b, &ex2Stage, &memStage, &wbStage);
+			if(waitA != NULL){
+				printf("Data hazard... register X%d will be written by the instruction in the %s stage\n", regA, waitA);
+				stall = 1;
+			}else if(waitB != NULL){
+				printf("Data hazard... register X%d will be written by the instruction in the %s stage\n", regB, waitB);
+				stall = 1;
+			}
+		}
+		int mispredict = 0;
+		unsigned int correctPc = 0;
+		if(!stall && ex1Stage.present && ex1Stage.valid){
 			int op = ex1Stage.op;
 			int32_t a = ex1Stage.a;
 			int32_t b = ex1Stage.b;
@@ -225,63 +269,53 @@ int main(int argc,char **argv) {
 				ex1Stage.result = ex1Stage.imm16;
 			}else if(op == B || op == CBZ || op == CBNZ || op == CBNEG){
 				ex1Stage.target = (int)ex1Stage.pc + 4 * ex1Stage.imm16;
-			}
-		}
-		int stall = 0;
-		if(drStage.present){
-			int sources[2];
-			int numSources = 0;
-			int drOp = drStage.op;
-			if(!drStage.valid){
-				numSources = 0;
-			}else if(drOp == ADD || drOp == SUB || drOp == MUL || drOp == DIV){
-				sources[0] = drStage.b2;
-				sources[1] = drStage.b3;
-				numSources = 2;
-			}else if(drOp == ADDI || drOp == SUBI || drOp == MULI || drOp == DIVI || drOp == LD){
-				sources[0] = drStage.b2;
-				numSources = 1;
-			}else if(drOp == ST){
-				sources[0] = drStage.b1;
-				sources[1] = drStage.b2;
-				numSources = 2;
-			}else if(drOp == CBZ || drOp == CBNZ || drOp == CBNEG){
-				sources[0] = drStage.b1;
-				numSources = 1;
-			}
-			for(int i = 0; i < numSources; i++){
-				int regNumber = sources[i];
-				if(stall){
-					break;
+				if(op == B){
+					ex1Stage.taken = 1;
 				}
-				if(getDest(&ex1Stage) == regNumber){
-					printf("Data hazard... register X%d will be written by the instruction in the ex1 stage\n", regNumber);
-					stall = 1;
-				}else if(getDest(&ex2Stage) == regNumber){
-					printf("Data hazard... register X%d will be written by the instruction in the ex2 stage\n", regNumber);
-					stall = 1;
-				}else if(getDest(&memStage) == regNumber){
-					printf("Data hazard... register X%d will be written by the instruction in the mem stage\n", regNumber);
-					stall = 1;
+				if(op == CBZ && a == 0){
+					ex1Stage.taken = 1;
+				}
+				if(op == CBNZ && a != 0){
+					ex1Stage.taken = 1;
+				}
+				if(op == CBNEG && a < 0){
+					ex1Stage.taken = 1;
+				}
+				int index = (ex1Stage.pc / 4) % MEM_WORDS;
+				targetKnown[index] = 1;
+				targetPc[index] = (unsigned int)ex1Stage.target;
+				if(ex1Stage.taken && counter[index] < 3){
+					counter[index]++;
+				}
+				if(!ex1Stage.taken && counter[index] > 0){
+					counter[index]--;
+				}
+				if(ex1Stage.taken){
+					correctPc = (unsigned int)ex1Stage.target;
+				}else{
+					correctPc = ex1Stage.pc + 4;
+				}
+				if(correctPc != ex1Stage.predictedPc){
+					mispredict = 1;
 				}
 			}
 		}
-		if(branchTaken){
-			printf("Control hazard... squashing ID, and EX1 and resetting PC\n");
+		if(mispredict){
+			printf("Control hazard... squashing IF and ID and resetting PC\n");
 		}
 		Stage nextWb = memStage;
 		Stage nextMem = ex2Stage;
 		Stage nextEx2;
 		Stage nextEx1;
 		Stage nextDr;
-		if(branchTaken){
-			nextEx2 = emptyStage();
+		if(mispredict){
+			nextEx2 = ex1Stage;
 			nextEx1 = emptyStage();
 			nextDr = emptyStage();
-			pc = (unsigned int)ex2Stage.target;
+			pc = correctPc;
 		}else if(stall){
-			nextEx2 = ex1Stage;
-			nextEx1 = makeStage(drStage.pc, 0, 0);
+			nextEx2 = makeStage(ex1Stage.pc, 0, 0);
+			nextEx1 = ex1Stage;
 			nextDr = drStage;
 		}else{
 			nextEx2 = ex1Stage;
@@ -304,7 +338,11 @@ int main(int argc,char **argv) {
 			nextEx1 = drStage;
 			uint32_t word = memory[(pc / 4) % MEM_WORDS];
 			nextDr = makeStage(pc, word, 1);
-			pc = pc + 4;
+			int index = (pc / 4) % MEM_WORDS;
+			if(targetKnown[index] && counter[index] >= 2){
+				nextDr.predictedPc = targetPc[index];
+			}
+			pc = nextDr.predictedPc;
 		}
 		wbStage = nextWb;
 		memStage = nextMem;

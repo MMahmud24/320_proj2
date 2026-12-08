@@ -1,0 +1,30 @@
+Project 3 changes
+
+1. Data forwarding to EX1
+
+Results are sent to EX1 as soon as they exist instead of waiting for them to be written to the register file in WB:
+   - from EX2: ADD, ADDI, SUB, SUBI and MOV results
+   - from MEM: ADD, ADDI, SUB, SUBI, MOV, MUL, MULI, DIV and DIVI results
+   - from WB:  all results and loaded values
+If several instructions write the same register, the newest one wins.
+
+
+2. Data hazard detection moved from DR to EX1
+
+EX1 now stalls only when a value doesn't exist yet. This can happen when a MUL or DIV is still in EX2, or a LD is in EX2 or MEM. 
+During a stall IF, DR and EX1 hold their instructions and a bubble is sent to EX2.
+
+
+3. Branches predicted in IF and resolved in EX1
+
+IF uses only the PC to look up a predictor with one entry for each instruction address. 
+An entry holds the branch target and a 2-bit saturating counter starting at 10, which means weakly taken. 
+If the target is known and the counter says taken, IF fetches the target next otherwise it fetches PC+4.
+EX1 decides whether the branch is really taken, updates the predictor, and squashes IF and DR only if the wrong instruction was fetched. 
+The penalty for a wrong prediction is 2 cycles, which used to be 3 for every taken branch in project 2
+Also, a correct prediction costs nothing.
+
+Results (cycles, project 2 -> project 3)
+     c2f_0         27 ->  16
+     gcd_33_48    139 ->  77
+     factor_444   637 -> 274

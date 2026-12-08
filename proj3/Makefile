@@ -1,4 +1,4 @@
-# Makefile for CS320 Project 2 - FOOTv8 Pipeline Simulator
+# Makefile for CS320 Project 3 - FOOTv8 Pipeline Simulator
 
 CDIR = ./code  # Allows multiple versions of code in different subdirectories
 
@@ -46,7 +46,7 @@ results/%_log.txt  :  init_mem/%.txt
 
 submit : 
 	make --directory $(CDIR) clean # clean up the code directory first
-	tar -cvzf proj2_code.tar.gz $(CDIR) # Tar up whatever is in the code directory
+	tar -cvzf proj3_code.tar.gz $(CDIR) # Tar up whatever is in the code directory
 	
 clean : 
 	make --directory $(CDIR) clean
